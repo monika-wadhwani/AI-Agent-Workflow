@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Mail;
 
 beforeEach(function () {
     Mail::fake();
+    config(['queue.default' => 'sync']); // run the resume job inline so tests can see the result
     $this->workspace = workspace('Acme');
 });
 
@@ -34,10 +35,10 @@ it('lets an owner approve a waiting step, which sends the email', function () {
     [$run, $step] = pausedRun($this->workspace);
     actingAsMemberOf($this->workspace, WorkspaceRole::Owner);
 
-    $this->postJson("/api/steps/{$step->id}/approve")
-        ->assertOk()
-        ->assertJsonPath('data.status', 'completed')
-        ->assertJsonPath('data.output', 'Report sent.');
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])
+    ->assertAccepted()
+    ->assertJsonPath('data.status', 'completed')
+    ->assertJsonPath('data.output', 'Report sent.');
 
     Mail::assertSent(AgentEmail::class, 1);
 });
@@ -46,7 +47,7 @@ it('stops a plain member from approving', function () {
     [$run, $step] = pausedRun($this->workspace);
     actingAsMemberOf($this->workspace, WorkspaceRole::Member);
 
-    $this->postJson("/api/steps/{$step->id}/approve")->assertForbidden();
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])->assertForbidden();
 
     Mail::assertNothingSent();
 });
@@ -56,7 +57,7 @@ it('lets an owner reject, and nothing is sent', function () {
     actingAsMemberOf($this->workspace, WorkspaceRole::Owner);
 
     $this->postJson("/api/steps/{$step->id}/reject")
-        ->assertOk()
+        ->assertAccepted()
         ->assertJsonPath('data.steps.0.status', 'rejected');
 
     Mail::assertNothingSent();
@@ -65,9 +66,9 @@ it('lets an owner reject, and nothing is sent', function () {
 it('answers 409 when the step was already decided', function () {
     [$run, $step] = pausedRun($this->workspace);
     actingAsMemberOf($this->workspace, WorkspaceRole::Owner);
-    $this->postJson("/api/steps/{$step->id}/approve")->assertOk();
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])->assertAccepted();
 
-    $this->postJson("/api/steps/{$step->id}/approve")->assertStatus(409);
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])->assertStatus(409);
 
     Mail::assertSent(AgentEmail::class, 1); // never sent twice
 });
@@ -77,7 +78,7 @@ it('refuses a late approval after the run has failed', function () {
     $run->transitionTo(RunStatus::Failed);
     actingAsMemberOf($this->workspace, WorkspaceRole::Owner);
 
-    $this->postJson("/api/steps/{$step->id}/approve")->assertStatus(409);
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])->assertStatus(409);
 
     Mail::assertNothingSent();
 });
@@ -86,7 +87,7 @@ it('cannot touch a step from another workspace', function () {
     [$run, $step] = pausedRun(workspace('Other'));
     actingAsMemberOf($this->workspace, WorkspaceRole::Owner);
 
-    $this->postJson("/api/steps/{$step->id}/approve")->assertNotFound();
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])->assertNotFound();
 
     Mail::assertNothingSent();
 });
@@ -97,7 +98,7 @@ it('answers 410 when the approval window has passed', function () {
 
     $this->travel(25)->hours();
 
-    $this->postJson("/api/steps/{$step->id}/approve")->assertStatus(410);
+    $this->postJson("/api/steps/{$step->id}/approve", ['input_hash' => $step->inputHash()])->assertStatus(410);
 
     Mail::assertNothingSent();
 });

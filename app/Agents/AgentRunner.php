@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use LogicException;
 use Throwable;
+use App\Exceptions\ApprovalMismatch;
+use Illuminate\Database\Eloquent\Collection;
 
 /**
  * Drives one run: ask the model, run its tool calls, feed results back,
@@ -40,15 +42,15 @@ class AgentRunner
         return $this->loop($run);
     }
 
-    public function approve(RunStep $step): Run
-    {
-        return $this->resolve($step, approved: true);
-    }
+    // public function approve(RunStep $step, ?string $expectedHash = null): Run
+    // {
+    //     return $this->resolve($step, approved: true, expectedHash: $expectedHash);
+    // }
 
-    public function reject(RunStep $step): Run
-    {
-        return $this->resolve($step, approved: false);
-    }
+    // public function reject(RunStep $step): Run
+    // {
+    //     return $this->resolve($step, approved: false);
+    // }
 
     /**
      * If this step has been waiting past its deadline, expire it and fail the run.
@@ -82,37 +84,41 @@ class AgentRunner
         });
     }
 
-    private function resolve(RunStep $step, bool $approved): Run
-    {
-        if ($this->expireIfDue($step)) {
-            $this->logRefusal($step, $approved, 'expired');
+    // private function resolve(RunStep $step, bool $approved, ?string $expectedHash = null): Run
+    // {
+    //     if ($this->expireIfDue($step)) {
+    //         $this->logRefusal($step, $approved, 'expired');
 
-            throw new ApprovalExpired('This approval expired before anyone answered.');
-        }
+    //         throw new ApprovalExpired('This approval expired before anyone answered.');
+    //     }
 
-        try {
-            $step = $this->claim($step, $approved);
-        } catch (LogicException $e) {
-            $this->logRefusal($step, $approved, 'not_waiting');
+    //     try {
+    //         $step = $this->claim($step, $approved, $expectedHash);
+    //     } catch (ApprovalMismatch $e) {
+    //         $this->logRefusal($step, $approved, 'arguments_changed');
 
-            throw $e;
-        }
+    //         throw $e;
+    //     } catch (LogicException $e) {
+    //         $this->logRefusal($step, $approved, 'not_waiting');
 
-        $run = $step->run;
+    //         throw $e;
+    //     }
 
-        if ($approved) {
-            $this->runTool($step);
-        }
+    //     $run = $step->run;
 
-        $run->transitionTo(RunStatus::Running);
+    //     if ($approved) {
+    //         $this->runTool($step);
+    //     }
 
-        return $this->loop($run);
-    }
+    //     $run->transitionTo(RunStatus::Running);
+
+    //     return $this->loop($run);
+    // }
 
     /** Lock the step, check it is still waiting, and record the decision so only one caller can win. */
-    private function claim(RunStep $step, bool $approved): RunStep
+    private function claim(RunStep $step, bool $approved, ?string $expectedHash): RunStep
     {
-        return DB::transaction(function () use ($step, $approved) {
+        return DB::transaction(function () use ($step, $approved, $expectedHash) {
             $locked = RunStep::lockForUpdate()->find($step->id);
             $run = $locked?->run;
 
@@ -121,15 +127,54 @@ class AgentRunner
                 || $run->status !== RunStatus::WaitingApproval) {
                 throw new LogicException('This step is not waiting for approval.');
             }
+            // Compared under the lock: what runs is exactly what the human saw.
+            if ($approved && $expectedHash !== null && ! hash_equals($locked->inputHash(), $expectedHash)) {
+                throw new ApprovalMismatch('The step changed after you reviewed it. Reload and review it again.');
+            }
 
             $locked->update($approved
-                ? ['status' => StepStatus::Pending]
+                ? ['status' => StepStatus::Approved]
                 : ['status' => StepStatus::Rejected, 'output' => 'Rejected by a human reviewer.']);
 
             return $locked;
         });
     }
+    /**
+     * Only one caller can move a run from "waiting for approval" to "running".
+     * Returns the approved steps now ours to run, or null if someone else got there first
+     * (or the human has not answered yet).
+     */
+    private function claimForResume(Run $run): ?Collection
+    {
+        return DB::transaction(function () use ($run) {
+            $locked = Run::lockForUpdate()->find($run->id);
 
+            if ($locked === null || $locked->status !== RunStatus::WaitingApproval) {
+                return null;
+            }
+
+            $steps = $locked->steps()->get();
+
+            if ($steps->contains('status', StepStatus::WaitingApproval)) {
+                return null; // a human still has to answer
+            }
+
+            $approved = $steps->where('status', StepStatus::Approved)->values();
+
+            if ($approved->isEmpty() && ! $steps->contains('status', StepStatus::Rejected)) {
+                return null; // nothing was decided
+            }
+
+            // "pending" now means: claimed, the tool may be running. Nothing else will touch it.
+            foreach ($approved as $step) {
+                $step->update(['status' => StepStatus::Pending]);
+            }
+
+            $locked->transitionTo(RunStatus::Running);
+
+            return $approved;
+        });
+    }
     private function logRefusal(RunStep $step, bool $approved, string $reason): void
     {
         Log::warning('Approval decision refused', [
@@ -238,5 +283,60 @@ class AgentRunner
         }
 
         return $messages;
+    }
+
+        /** Approve and carry on right now (used by tests and the CLI; the API records, then queues a job). */
+    public function approve(RunStep $step, ?string $expectedHash = null): Run
+    {
+        $run = $this->recordDecision($step, approved: true, expectedHash: $expectedHash);
+
+        return $this->resume($run);
+    }
+
+    public function reject(RunStep $step): Run
+    {
+        $run = $this->recordDecision($step, approved: false);
+
+        return $this->resume($run);
+    }
+
+    /** Write down the human's answer. Nothing runs yet. */
+    public function recordDecision(RunStep $step, bool $approved, ?string $expectedHash = null): Run
+    {
+        if ($this->expireIfDue($step)) {
+            $this->logRefusal($step, $approved, 'expired');
+
+            throw new ApprovalExpired('This approval expired before anyone answered.');
+        }
+
+        try {
+            $step = $this->claim($step, $approved, $expectedHash);
+        } catch (ApprovalMismatch $e) {
+            $this->logRefusal($step, $approved, 'arguments_changed');
+
+            throw $e;
+        } catch (LogicException $e) {
+            $this->logRefusal($step, $approved, 'not_waiting');
+
+            throw $e;
+        }
+
+        return $step->run;
+    }
+
+    /** Carry on after a human answered. Safe to call twice: only the first call does anything. */
+    public function resume(Run $run): Run
+    {
+        $approved = $this->claimForResume($run);
+
+        if ($approved === null) {
+            return $run->refresh();
+        }
+
+        foreach ($approved as $step) {
+            $this->runTool($step);
+        }
+
+        return $this->loop($run->refresh());
     }
 }

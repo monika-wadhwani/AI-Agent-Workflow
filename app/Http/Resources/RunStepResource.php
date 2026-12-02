@@ -17,6 +17,7 @@ class RunStepResource extends JsonResource
             'output' => $this->output,
             'status' => $this->status->value,
             'expires_at' => $this->expires_at,
+            'input_hash' => $this->inputHash()
         ];
     }
 }

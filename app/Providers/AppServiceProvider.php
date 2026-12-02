@@ -3,12 +3,13 @@
 namespace App\Providers;
 
 use App\Agents\ToolRegistry;
-use App\Support\CurrentWorkspace;
-use Illuminate\Support\ServiceProvider;
+use App\Ai\AnthropicAiProvider;
+use App\Ai\RetryingAiProvider;
 use App\Ai\Tools\HttpGetTool;
 use App\Ai\Tools\SendEmailTool;
-use App\Ai\AnthropicAiProvider;
 use App\Contracts\AiProvider;
+use App\Support\CurrentWorkspace;
+use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -21,11 +22,7 @@ class AppServiceProvider extends ServiceProvider
         ->register(new HttpGetTool)
         ->register(new SendEmailTool));
         $this->app->singleton(CurrentWorkspace::class);
-        $this->app->bind(AiProvider::class, fn () => new AnthropicAiProvider(
-        apiKey: (string) config('services.anthropic.key'),
-        model: (string) config('services.anthropic.model'),
-        maxTokens: (int) config('services.anthropic.max_tokens'),
-));
+        $this->app->bind(AiProvider::class, fn ($app) => new RetryingAiProvider($app->make(AnthropicAiProvider::class)));
     }
 
     /**
