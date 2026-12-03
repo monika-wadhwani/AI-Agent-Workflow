@@ -11,7 +11,8 @@ class RunStep extends Model
 {
     use BelongsToWorkspace;
 
-    protected $fillable = ['run_id', 'position', 'tool_call_id', 'tool_name', 'input', 'output', 'status', 'expires_at'];
+    protected $fillable = ['run_id', 'position', 'tool_call_id', 'tool_name', 'input', 'output', 'status', 'expires_at',
+    'preview','target_state'];
 
     protected function casts(): array
     {

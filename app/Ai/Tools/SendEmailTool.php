@@ -2,12 +2,14 @@
 
 namespace App\Ai\Tools;
 
+use App\Contracts\Inspectable;
 use App\Contracts\Tool;
 use App\Mail\AgentEmail;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
-class SendEmailTool implements Tool
+class SendEmailTool implements Inspectable, Tool
 {
     public function name(): string
     {
@@ -51,5 +53,18 @@ class SendEmailTool implements Tool
         ));
 
         return "Email sent to {$to}.";
+    }
+    public function preview(array $arguments): string
+    {
+        return 'Send an email'
+            ."\nTo: ".($arguments['to'] ?? '(missing)')
+            ."\nSubject: ".($arguments['subject'] ?? '(missing)')
+            ."\n\n".Str::limit((string) ($arguments['body'] ?? ''), 500);
+    }
+
+    /** An email has no outside state that can drift. */
+    public function targetState(array $arguments): ?string
+    {
+        return null;
     }
 }

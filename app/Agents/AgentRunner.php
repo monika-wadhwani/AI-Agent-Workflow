@@ -14,6 +14,7 @@ use LogicException;
 use Throwable;
 use App\Exceptions\ApprovalMismatch;
 use Illuminate\Database\Eloquent\Collection;
+use App\Contracts\Inspectable;
 
 /**
  * Drives one run: ask the model, run its tool calls, feed results back,
@@ -175,6 +176,40 @@ class AgentRunner
             return $approved;
         });
     }
+    
+    private function targetStillMatches(RunStep $step): bool
+    {
+        if ($step->target_state === null) {
+            return true; // nothing was snapshotted, nothing to compare
+        }
+
+        $tool = $this->tools->get($step->tool_name);
+
+        try {
+            $now = $tool instanceof Inspectable ? $tool->targetState($step->input ?? []) : null;
+        } catch (Throwable) {
+            $now = null; // cannot read it: fail closed
+        }
+
+        if ($now !== null && hash_equals($step->target_state, $now)) {
+            return true;
+        }
+
+        Log::warning('Approved action not run', [
+            'step_id' => $step->id,
+            'run_id' => $step->run_id,
+            'workspace_id' => $step->workspace_id,
+            'reason' => 'target_changed',
+        ]);
+
+        $step->update([
+            'status' => StepStatus::Failed,
+            'output' => 'Not run: the target changed after the approval was given. Ask for a fresh review.',
+        ]);
+
+        return false;
+    }
+
     private function logRefusal(RunStep $step, bool $approved, string $reason): void
     {
         Log::warning('Approval decision refused', [
@@ -214,6 +249,10 @@ class AgentRunner
                         default => StepStatus::Pending,
                     };
 
+                    $review = ($status === StepStatus::WaitingApproval && $tool instanceof Inspectable)
+                    ? ['preview' => $tool->preview($call->arguments), 'target_state' => $tool->targetState($call->arguments)]
+                    : [];
+
                     $step = $run->steps()->create([
                         'position' => $run->steps()->count() + 1,
                         'tool_call_id' => $call->id,
@@ -224,6 +263,7 @@ class AgentRunner
                         'expires_at' => $status === StepStatus::WaitingApproval
                             ? now()->addMinutes((int) config('agents.approval_ttl_minutes'))
                             : null,
+                        ...$review,
                     ]);
 
                     if ($status === StepStatus::WaitingApproval) {
@@ -334,7 +374,9 @@ class AgentRunner
         }
 
         foreach ($approved as $step) {
-            $this->runTool($step);
+            if ($this->targetStillMatches($step)) {
+                $this->runTool($step);
+            }
         }
 
         return $this->loop($run->refresh());
