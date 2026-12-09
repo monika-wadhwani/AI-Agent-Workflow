@@ -7,6 +7,17 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AgentController;
 use App\Http\Controllers\Api\RunController;
 use App\Http\Controllers\Api\StepApprovalController;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CreateWorkspaceController;
+
+Route::post('register', [AuthController::class, 'register'])->middleware('throttle:register');
+Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('me', [AuthController::class, 'me']);
+    Route::post('logout', [AuthController::class, 'logout']);
+    Route::post('workspaces', CreateWorkspaceController::class);
+});
 
 Route::get('/user', function (Request $request) {
     return $request->user();
