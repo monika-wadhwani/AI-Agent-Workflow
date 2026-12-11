@@ -36,7 +36,10 @@ class AppServiceProvider extends ServiceProvider
     {
         RateLimiter::for('login', fn (Request $request) => Limit::perMinute(5)
         ->by(Str::lower((string) $request->input('email')).'|'.$request->ip()));
-
+        
+        RateLimiter::for('workspace', fn (Request $request) => Limit::perMinute((int) config('agents.limits.requests_per_minute'))
+        ->by(($request->user()?->id ?? 'guest').'|'.$request->header('X-Workspace')));
+        
         RateLimiter::for('register', fn (Request $request) => Limit::perHour(20)->by($request->ip()));
     }
 }

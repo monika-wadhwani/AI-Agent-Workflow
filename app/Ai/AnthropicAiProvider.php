@@ -2,6 +2,7 @@
 
 namespace App\Ai;
 
+use App\Ai\ToolCall;
 use App\Contracts\AiProvider;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -120,6 +121,8 @@ class AnthropicAiProvider implements AiProvider
         return new AiResponse(
             text: $text === '' ? null : $text,
             toolCalls: $toolCalls,
+            inputTokens: (int) data_get($body, 'usage.input_tokens', 0),
+            outputTokens: (int) data_get($body, 'usage.output_tokens',0)
         );
     }
 }

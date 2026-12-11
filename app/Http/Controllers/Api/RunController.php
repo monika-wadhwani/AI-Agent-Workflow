@@ -8,6 +8,7 @@ use App\Http\Resources\RunResource;
 use App\Jobs\ExecuteRun;
 use App\Models\Agent;
 use App\Models\Run;
+use App\Support\UsageLimiter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 
@@ -18,6 +19,8 @@ class RunController extends Controller
         $agent = Agent::findOrFail($agent);
         Gate::authorize('start', $agent);
 
+        app(UsageLimiter::class)->assertCanStartRun();
+        
         $run = Run::create([
             'agent_id' => $agent->id,
             'input' => $request->validated('input'),

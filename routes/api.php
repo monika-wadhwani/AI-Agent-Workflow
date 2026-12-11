@@ -1,14 +1,15 @@
 <?php
 
+use App\Http\Controllers\Api\AgentController;
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CreateWorkspaceController;
+use App\Http\Controllers\Api\RunController;
+use App\Http\Controllers\Api\StepApprovalController;
+use App\Http\Controllers\Api\UsageController;
 use App\Models\Workspace;
 use App\Support\CurrentWorkspace;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Api\AgentController;
-use App\Http\Controllers\Api\RunController;
-use App\Http\Controllers\Api\StepApprovalController;
-use App\Http\Controllers\Api\AuthController;
-use App\Http\Controllers\Api\CreateWorkspaceController;
 
 Route::post('register', [AuthController::class, 'register'])->middleware('throttle:register');
 Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
@@ -23,7 +24,7 @@ Route::get('/user', function (Request $request) {
     return $request->user();
 })->middleware('auth:sanctum');
 
-Route::middleware(['auth:sanctum', 'workspace'])->group(function () {
+Route::middleware(['auth:sanctum', 'workspace', 'throttle:workspace'])->group(function () {
     Route::get('/workspace', function (Request $request, CurrentWorkspace $current) {
         $workspace = Workspace::findOrFail($current->id());
 
@@ -39,5 +40,6 @@ Route::middleware(['auth:sanctum', 'workspace'])->group(function () {
     Route::get('/runs/{run}', [RunController::class, 'show']);
     Route::post('/steps/{step}/approve', [StepApprovalController::class, 'approve']);
     Route::post('/steps/{step}/reject', [StepApprovalController::class, 'reject']);
+    Route::get('usage', UsageController::class);
 });
 

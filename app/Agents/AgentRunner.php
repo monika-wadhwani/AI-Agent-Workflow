@@ -3,18 +3,20 @@
 namespace App\Agents;
 
 use App\Contracts\AiProvider;
+use App\Contracts\Inspectable;
 use App\Enums\RunStatus;
 use App\Enums\StepStatus;
 use App\Exceptions\ApprovalExpired;
+use App\Exceptions\ApprovalMismatch;
 use App\Models\Run;
 use App\Models\RunStep;
+use App\Support\UsageLimiter;
+use App\Ai\AiResponse;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use LogicException;
 use Throwable;
-use App\Exceptions\ApprovalMismatch;
-use Illuminate\Database\Eloquent\Collection;
-use App\Contracts\Inspectable;
 
 /**
  * Drives one run: ask the model, run its tool calls, feed results back,
@@ -227,11 +229,19 @@ class AgentRunner
 
         try {
             while ($run->steps()->count() < $agent->max_steps) {
+                // Stop before paying for another model call if today's token allowance is gone.
+                if (app(UsageLimiter::class)->tokensExhausted()) {
+                    $run->error = 'Daily token limit reached for this workspace.';
+                    $run->transitionTo(RunStatus::Failed);
+
+                    return $run;
+                }
                 $response = $this->ai->complete(
                     $this->messages($run),
                     $this->tools->definitionsFor($agent->tools),
                     $agent->instructions,
                 );
+                $this->recordUsage($run, $response);
 
                 if (! $response->hasToolCalls()) {
                     $run->output = $response->text;
@@ -380,5 +390,16 @@ class AgentRunner
         }
 
         return $this->loop($run->refresh());
+    }
+
+    private function recordUsage(Run $run, AiResponse $response): void
+    {
+        if ($response->inputTokens > 0) {
+            $run->increment('input_tokens', $response->inputTokens);
+        }
+
+        if ($response->outputTokens > 0) {
+            $run->increment('output_tokens', $response->outputTokens);
+        }
     }
 }

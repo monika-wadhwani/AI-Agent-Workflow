@@ -14,4 +14,10 @@ return [
     */
     'approval_ttl_minutes' => (int) env('AGENT_APPROVAL_TTL_MINUTES', 1440),
 
+    'limits' => [
+        'daily_runs' => (int) env('AGENT_DAILY_RUNS', 100),
+        'daily_tokens' => (int) env('AGENT_DAILY_TOKENS', 50000),
+        'requests_per_minute' => (int) env('AGENT_REQUESTS_PER_MINUTE', 120)
+    ],
+
 ];
