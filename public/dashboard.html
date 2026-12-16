@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Hub Live</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1b1f24; --muted:#667085; --line:#e4e7ec; --accent:#3b5bdb;
+          --ok:#1a7f4b; --warn:#b54708; --bad:#b42318; --run:#3b5bdb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --card:#181b21; --text:#e8eaed; --muted:#98a2b3; --line:#2a2f38; --accent:#7c93ff;
+            --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --run:#7c93ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; padding:16px; }
+  main { max-width:860px; margin:0 auto; display:grid; gap:16px; }
+  h1 { font-size:20px; margin:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input, select, button { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line);
+                          background:var(--bg); color:var(--text); }
+  button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:13px; }
+  .pill { padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid currentColor; white-space:nowrap; }
+  .completed { color:var(--ok); } .failed { color:var(--bad); }
+  .waiting_approval { color:var(--warn); } .running, .pending { color:var(--run); }
+  #status { color:var(--muted); font-size:13px; }
+  #feed { margin:0; padding-left:18px; color:var(--muted); font-size:13px; max-height:180px; overflow:auto; }
+  .flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background:color-mix(in srgb, var(--accent) 25%, transparent); } to { background:transparent; } }
+  @media (prefers-reduced-motion: reduce) { .flash { animation:none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Agent Hub: live runs</h1>
+
+  <section class="card">
+    <div class="row">
+      <input id="email" type="email" placeholder="email" autocomplete="username">
+      <input id="password" type="password" placeholder="password" autocomplete="current-password">
+      <input id="key" placeholder="REVERB_APP_KEY" size="18">
+      <button id="connect">Connect</button>
+    </div>
+    <p id="status">Not connected.</p>
+  </section>
+
+  <section class="card" id="live" hidden>
+    <div class="row" style="justify-content:space-between">
+      <strong id="wsname"></strong>
+      <select id="workspace"></select>
+    </div>
+    <table>
+      <thead><tr><th>#</th><th>Status</th><th>Input</th></tr></thead>
+      <tbody id="runs"></tbody>
+    </table>
+    <h2 style="font-size:14px;margin:16px 0 4px">Live feed</h2>
+    <ol id="feed" reversed></ol>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/pusher-js@8.4.0/dist/web/pusher.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/laravel-echo@1.16.1/dist/echo.iife.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let token = null, me = null, echo = null, currentWorkspace = null, currentSlug = null;
+
+  const say = (text) => { $('status').textContent = text; };
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, {
+      ...options,
+      headers: {
+        Accept: 'application/json', 'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(currentSlug ? { 'X-Workspace': currentSlug } : {}),   // the API wants the workspace slug
+        ...(options.headers || {}),
+      },
+    });
+    if (!res.ok) throw new Error(path + ' answered ' + res.status);
+    return res.status === 204 ? null : res.json();
+  }
+
+  function row(run) {
+    const tr = document.createElement('tr');
+    tr.id = 'run-' + run.id;
+    tr.innerHTML = '<td></td><td><span class="pill"></span></td><td></td>';
+    tr.children[0].textContent = run.id;
+    tr.children[2].textContent = String(run.input ?? '').slice(0, 90);
+    setStatus(tr, run.status);
+    return tr;
+  }
+
+  function setStatus(tr, status) {
+    const pill = tr.querySelector('.pill');
+    pill.textContent = status.replace('_', ' ');
+    pill.className = 'pill ' + status;
+  }
+
+  async function loadRuns() {
+    const { data } = await api('/api/runs');
+    const body = $('runs');
+    body.replaceChildren(...data.map(row));
+  }
+
+  async function onUpdate(e) {
+    const li = document.createElement('li');
+    li.textContent = new Date().toLocaleTimeString() + '  run #' + e.run_id + ': ' + e.from + ' → ' + e.status;
+    $('feed').prepend(li);
+
+    const tr = $('run-' + e.run_id);
+    if (tr) { setStatus(tr, e.status); tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); }
+    else { await loadRuns(); }   // a brand new run: fetch it through the authenticated API
+  }
+
+  function listen(workspaceId) {
+    if (echo) echo.disconnect();
+    currentWorkspace = workspaceId;
+    const EchoClass = window.Echo.default || window.Echo; // the CDN build can expose it either way
+    echo = new EchoClass({
+      broadcaster: 'reverb',
+      key: $('key').value.trim(),
+      wsHost: location.hostname, wsPort: 8080, wssPort: 8080,
+      forceTLS: false, enabledTransports: ['ws', 'wss'],
+      authEndpoint: '/api/broadcasting/auth',
+      auth: { headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } },
+    });
+    echo.private('workspace.' + workspaceId).listen('.run.updated', onUpdate);
+  }
+
+  async function chooseWorkspace(id) {
+    currentWorkspace = Number(id);
+    const w = me.workspaces.find((x) => x.id === currentWorkspace);
+    currentSlug = w.slug;
+    $('wsname').textContent = w.name + ' (' + w.role + ')';
+    await loadRuns();
+    listen(currentWorkspace);
+    say('Connected. Start a run through the API and watch this page.');
+  }
+
+  $('connect').addEventListener('click', async () => {
+    try {
+      $('connect').disabled = true;
+      say('Signing in...');
+      const login = await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: $('email').value, password: $('password').value, device_name: 'dashboard' }),
+      });
+      token = login.token;
+      me = (await api('/api/me')).data;
+      if (!me.workspaces.length) { say('This user has no workspace.'); return; }
+
+      $('workspace').replaceChildren(...me.workspaces.map((w) => new Option(w.name, w.id)));
+      $('workspace').onchange = (ev) => chooseWorkspace(ev.target.value);
+      $('live').hidden = false;
+      await chooseWorkspace(me.workspaces[0].id);
+    } catch (err) {
+      say('Could not connect: ' + err.message);
+    } finally {
+      $('connect').disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

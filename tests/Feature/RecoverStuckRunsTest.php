@@ -57,7 +57,7 @@ it('fails a run that has said "running" for too long', function () {
 });
 
 it('leaves recent work alone', function () {
-    Queue::fake();
+    Queue::fake([ExecuteRun::class, ResumeRun::class]);
     $pending = newRun(newAgent());
     $running = newRun(newAgent());
     $running->transitionTo(RunStatus::Running);
@@ -88,7 +88,7 @@ it('does not queue the same job again on every minute', function () {
 });
 
 it('ignores a step that is still waiting for a human', function () {
-    Queue::fake();
+    Queue::fake([ExecuteRun::class, ResumeRun::class]);
     $step = pausedStep(new FakeTool('risky', needsApproval: true));
 
     $this->travel(11)->minutes();

@@ -45,7 +45,7 @@ class AuthController extends Controller
             'token' => $this->issueToken($user, 'api'),
             'data' => [
                 'user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email],
-                'workspace' => ['id' => $workspace->id, 'name' => $workspace->name, 'role' => 'owner'],
+                'workspace' => ['id' => $workspace->id, 'name' => $workspace->name, 'role' => 'owner', 'slug' => $workspace->slug],
             ],
         ], 201);
     }
@@ -88,6 +88,7 @@ class AuthController extends Controller
                 return [
                     'id' => $workspace->id,
                     'name' => $workspace->name,
+                    'slug' => $workspace->slug,
                     'role' => $role instanceof BackedEnum ? $role->value : $role,
                 ];
             })->values(),

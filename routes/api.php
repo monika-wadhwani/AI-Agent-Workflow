@@ -35,6 +35,7 @@ Route::middleware(['auth:sanctum', 'workspace', 'throttle:workspace'])->group(fu
             'role' => $request->user()->roleIn($workspace)?->value,
         ];
     });
+    Route::get('runs', [RunController::class, 'index']);
     Route::post('/agents', [AgentController::class, 'store']);
     Route::post('/agents/{agent}/runs', [RunController::class, 'store']);
     Route::get('/runs/{run}', [RunController::class, 'show']);

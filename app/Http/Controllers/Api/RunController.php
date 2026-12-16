@@ -39,4 +39,9 @@ class RunController extends Controller
 
         return new RunResource($run);
     }
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+    {
+        // Tenant scope means only this workspace's runs. Newest first, capped.
+        return RunResource::collection(Run::latest('id')->limit(20)->get());
+    }
 }

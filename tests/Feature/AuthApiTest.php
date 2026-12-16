@@ -117,3 +117,11 @@ it('lets a signed-in user create another workspace and become its owner', functi
 
     expect($user->workspaces()->count())->toBe(1);
 });
+
+it('tells the client each workspace slug, which is what the X-Workspace header needs', function () {
+    $token = $this->postJson('/api/register', registerPayload())->json('token');
+
+    $this->withToken($token)->getJson('/api/me')
+        ->assertOk()
+        ->assertJsonStructure(['data' => ['workspaces' => [['id', 'name', 'slug', 'role']]]]);
+});

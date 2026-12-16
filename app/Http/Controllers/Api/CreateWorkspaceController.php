@@ -16,7 +16,7 @@ class CreateWorkspaceController extends Controller
         $workspace = $createWorkspace($request->user(), $data['name']);
 
         return response()->json([
-            'data' => ['id' => $workspace->id, 'name' => $workspace->name, 'role' => 'owner'],
+            'data' => ['id' => $workspace->id, 'name' => $workspace->name, 'role' => 'owner', 'slug' => $workspace->slug],
         ], 201);
     }
 }
